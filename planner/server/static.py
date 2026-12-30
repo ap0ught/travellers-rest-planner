@@ -1979,6 +1979,7 @@ footer.colophon .orn {
         <button data-tab="reputation"><i class="fa-solid fa-crown"></i> Reputation</button>
       </div>
     </div>
+    <button data-tab="cheat"><span class="glyph"><i class="fa-solid fa-coins"></i></span>Cheat</button>
   </div>
 </nav>
 
@@ -2864,6 +2865,93 @@ function renderQuests() {
 }
 
 /* ============================================================
+   CHEAT TAB — gold + seeds via the in-game PlannerBridge
+   ============================================================ */
+function coinsToCopper(g) {
+  const v = parseFloat(g);
+  return isFinite(v) && v > 0 ? Math.round(v * 10000) : NaN;
+}
+function fmtCoins(c) {
+  return `${(c / 10000).toFixed(2)}g`;
+}
+async function cheatPost(url, payload) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  let j = null;
+  try { j = await r.json(); } catch (e) { /* no body */ }
+  if (!r.ok) throw new Error((j && (j.error || j.detail)) || `${url} → ${r.status}`);
+  return j;
+}
+function renderCheat() {
+  const seeds = STATE.data.seeds || [];
+  const options = seeds.map(s =>
+    `<option value="${s.seed_item_id}">${esc(s.seed_name || s.name)} — ${esc(s.name)}</option>`
+  ).join("") || '<option value="">no seeds in catalog</option>';
+  return `
+    <div id="cheatTab" class="card">
+      <h2 class="section-head"><span class="ornament">✦</span> Cheat console</h2>
+      <div class="note wax">
+        Everything here goes through the <strong>in-game PlannerBridge</strong> (BepInEx) —
+        it is the only write channel to live state. Writes are refused while the bridge is offline.
+      </div>
+      <div id="cheatBridge" class="bridge-status">Reading bridge status…</div>
+      <h3><i class="fa-solid fa-coins"></i> Gold</h3>
+      <div class="field">
+        <input id="cheatGold" type="number" min="0" step="1" placeholder="1" value="1">
+        <span class="hint">1 gold = 10,000 copper</span>
+      </div>
+      <div class="pill-group">
+        <button class="pill" data-act="setMoney">Set gold to amount</button>
+        <button class="pill" data-act="addMoney">Add gold</button>
+      </div>
+      <h3><i class="fa-solid fa-seedling"></i> Seeds</h3>
+      <div class="field">
+        <select id="cheatSeed">${options}</select>
+        <label><input id="cheatSeedCount" type="number" min="1" max="999" step="1" value="10"> count</label>
+      </div>
+      <div class="pill-group"><button class="pill" data-act="addSeed">Add seeds to inventory</button></div>
+      <div id="cheatResult" class="since-save"></div>
+    </div>`;
+}
+function bindCheat() {
+  const host = $("#cheatBridge");
+  if (host) {
+    fetch("/api/bridge/status").then(r => r.json().catch(() => null)).then(s => {
+      host.innerHTML = s && s.live
+        ? '<span class="badge moss"><i class="fa-solid fa-circle"></i> bridge live — writes go straight to the game</span>'
+        : '<span class="badge ember"><i class="fa-solid fa-circle-xmark"></i> bridge offline — start TR with the PlannerBridge plugin before writing</span>';
+    }).catch(() => { host.innerHTML = '<span class="badge ember">bridge status unknown</span>'; });
+  }
+  const sel = $("#cheatSeed");
+  const count = $("#cheatSeedCount");
+  const result = $("#cheatResult");
+  const submit = async (makePayload, label) => {
+    let payload;
+    try { payload = makePayload(); }
+    catch (e) { result.innerHTML = `<span class="badge ember">err</span> ${esc(e.message)}`; return; }
+    result.innerHTML = '<span class="empty">working…</span>';
+    try {
+      const j = await cheatPost(label, payload);
+      const after = j.after != null ? ` → now <strong>${fmtCoins(j.after)}</strong>` : "";
+      result.innerHTML = `<span class="badge moss">ok</span> ${esc(j.result || label)}${after}`;
+    } catch (e) {
+      result.innerHTML = `<span class="badge ember">err</span> ${esc(e.message)}`;
+    }
+  };
+  $$("#cheatTab button[data-act]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const g = coinsToCopper($("#cheatGold").value);
+      if (b.dataset.act === "setMoney") submit(() => ({ copper: g, action: "set" }), "/api/cheat/money");
+      if (b.dataset.act === "addMoney") submit(() => ({ copper: g, action: "add" }), "/api/cheat/money");
+      if (b.dataset.act === "addSeed") {
+        const id = parseInt(sel.value, 10), n = parseInt(count.value, 10) || 1;
+        if (!id) { result.innerHTML = '<span class="badge ember">err</span> pick a seed first'; return; }
+        submit(() => ({ itemId: id, count: n }), "/api/cheat/seed");
+      }
+    });
+  });
+}
+
+/* ============================================================
    PERKS TAB
    ============================================================ */
 function renderPerks() {
@@ -3553,6 +3641,7 @@ const TABS = {
   map: renderMap,
   menu: renderMenuPlanner,
   shopping: renderShopping,
+  cheat: renderCheat,
 };
 
 function setTab(name) {
@@ -3577,6 +3666,7 @@ function renderTab() {
   if (STATE.tab === "seeds")    $("#seedBody").innerHTML = renderSeedsBody();
   if (STATE.tab === "recipes") { $("#recipeBody").innerHTML = renderRecipeBody(); bindRecipeBodyEvents(); }
   if (STATE.tab === "map")      drawMap();
+  if (STATE.tab === "cheat")    bindCheat();
 }
 
 function bindTab() {
